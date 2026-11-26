@@ -59,12 +59,13 @@ public class MainActivity extends Activity {
     private boolean dark, requestingHomePermissions;
     private boolean adjustingVolume;
     private boolean volumeExpanded;
-    private final Map<String, SeekBar> volumeBars = new LinkedHashMap<>();
+    private SeekBar mediaVolumeBar;
+    private TextView mediaVolumeLevel;
     private String renderedPanelState = "";
     private final Runnable volumeRefresh = new Runnable() {
         @Override public void run() {
             if (!active) return;
-            refreshDeviceVolumes(); handler.postDelayed(this, 700);
+            refreshMediaVolume(); handler.postDelayed(this, 700);
         }
     };
     private final Map<String, BluetoothDevice> devices = new LinkedHashMap<>();
@@ -116,7 +117,7 @@ public class MainActivity extends Activity {
             if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
                 if (!scanning) return;
                 scanning = false; handler.removeCallbacks(scanTimeout); updateSearchButton();
-                setStatus("Búsqueda terminada · " + devices.size() + " equipos encontrados o guardados");
+                setStatus("Búsqueda terminada · " + devices.size() + " dispositivos encontrados o guardados");
                 return;
             }
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
@@ -190,9 +191,21 @@ public class MainActivity extends Activity {
         themeButton.setPadding(0, 0, 0, 0);
         header.addView(themeButton, new LinearLayout.LayoutParams(dp(56), dp(56)));
         root.addView(header);
+
+        LinearLayout mediaNotice = column();
+        mediaNotice.setBackground(card(surface));
+        mediaNotice.setPadding(dp(14), dp(4), dp(14), dp(6));
+        mediaNotice.addView(label("Solo audio multimedia", 15, INK, true));
+        mediaNotice.addView(label("Para música, videos y otros sonidos multimedia de tus apps. Juntos no controla el audio ni el volumen de las llamadas, incluidas las de WhatsApp. Durante la llamada, usa los botones de volumen del celular.", 13, muted, false));
+        LinearLayout.LayoutParams noticeSpace = new LinearLayout.LayoutParams(-1, -2);
+        noticeSpace.bottomMargin = dp(12);
+        root.addView(mediaNotice, noticeSpace);
+
         slots = column(); root.addView(slots);
-        status = label("Tus equipos conectados aparecen aquí.", 12, muted, false);
-        status.setMaxLines(2); root.addView(status);
+        status = label("", 12, muted, false);
+        status.setMaxLines(2);
+        status.setVisibility(View.GONE);
+        root.addView(status);
         LinearLayout footer = column();
         LinearLayout advertising = column();
         advertising.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -213,12 +226,9 @@ public class MainActivity extends Activity {
         soundButton.setTextColor(dark ? Color.rgb(17, 38, 29) : Color.WHITE);
         footer.addView(soundButton);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.addView(button("Configuración", v -> showConfiguration()), new LinearLayout.LayoutParams(0, -2, 1));
-        actions.addView(button("＋ Vincular dispositivo", v -> openDiscovery()), new LinearLayout.LayoutParams(0, -2, 1));
-        footer.addView(actions);
+        footer.addView(button("Configuración", v -> showConfiguration()));
         footer.addView(button("¿Necesitas ayuda?", v -> new AlertDialog.Builder(this).setTitle("¿En qué te ayudamos?")
-                .setItems(new String[]{"No puedo conectar otro equipo", "Audio y micrófono de llamadas"},
+                .setItems(new String[]{"No puedo conectar otro dispositivo", "Audio y micrófono de llamadas"},
                         (d, which) -> { if (which == 0) connectionHelp(); else callHelp(); }).setNegativeButton("Cerrar", null).show()));
         footer.addView(button("Widget para la pantalla de inicio", v -> {
             android.appwidget.AppWidgetManager manager = getSystemService(android.appwidget.AppWidgetManager.class);
@@ -232,7 +242,7 @@ public class MainActivity extends Activity {
                 .setTitle("Juntos Bluetooth")
                 .setMessage("Hecho por\nManuel Martinez y Karen Martinez\n\nDiseño y desarrollo de Juntos Bluetooth.\nVersión " + BuildConfig.VERSION_NAME
                         + "\n\nAportes voluntarios\nSi quieres apoyar nuestro trabajo, puedes enviar un aporte a nuestra llave de Nu:\n\n@KMB212\n\nTu aporte es opcional y no desbloquea funciones de la app. ¡Gracias por tu apoyo!"
-                        + "\n\n© 2026 Manuel Martinez y Karen Martinez. Todos los derechos reservados.\n\nLa reproducción y el control de audio dependen de las funciones del teléfono y de los equipos conectados.")
+                        + "\n\n© 2026 Manuel Martinez y Karen Martinez. Todos los derechos reservados.\n\nLa reproducción y el control de audio dependen de las funciones del teléfono y de los dispositivos conectados.")
                 .setNeutralButton("Copiar llave de Nu", (dialog, which) -> {
                     android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
                     if (clipboard != null) {
@@ -272,7 +282,7 @@ public class MainActivity extends Activity {
         if (ready()) { connections.start(); loadPaired(); refreshConnectionUi(); }
         else {
             devices.clear(); deviceClasses.clear(); renderSlots(); updateDiscovery();
-            setStatus(adapter == null ? "Este equipo no tiene Bluetooth." : "Pulsa Conectar nuevo dispositivo para activar Bluetooth o conceder permisos.");
+            setStatus(adapter == null ? "Este dispositivo no tiene Bluetooth." : "");
         }
     }
 
@@ -289,6 +299,7 @@ public class MainActivity extends Activity {
 
     private void setStatus(String message) {
         status.setText(message);
+        status.setVisibility(View.VISIBLE);
         if (discoveryStatus != null) discoveryStatus.setText(message);
     }
 
@@ -327,7 +338,7 @@ public class MainActivity extends Activity {
     }
 
     private void beginScan() {
-        if (adapter == null) { setStatus("Este equipo no tiene Bluetooth."); return; }
+        if (adapter == null) { setStatus("Este dispositivo no tiene Bluetooth."); return; }
         if (!hasPermissions()) {
             requestPermissions(Build.VERSION.SDK_INT >= 31
                     ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
@@ -366,7 +377,7 @@ public class MainActivity extends Activity {
             if (adapter != null && hasPermissions() && adapter.isDiscovering()) adapter.cancelDiscovery();
         } catch (SecurityException ignored) { /* Permission can be revoked while the screen is open. */ }
         updateSearchButton();
-        if (wasScanning) setStatus("Búsqueda detenida · los equipos de la lista siguen disponibles para elegir.");
+        if (wasScanning) setStatus("Búsqueda detenida · los dispositivos de la lista siguen disponibles para elegir.");
     }
 
     private void loadPaired() {
@@ -422,14 +433,14 @@ public class MainActivity extends Activity {
             case BluetoothClass.Device.AUDIO_VIDEO_VIDEO_DISPLAY_AND_LOUDSPEAKER:
             case BluetoothClass.Device.AUDIO_VIDEO_VIDEO_MONITOR: return "TV o pantalla";
             case BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO: return "Audio de carro";
-            case BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO: return "Equipo de sonido";
+            case BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO: return "Dispositivo de sonido";
         }
         switch (info.getMajorDeviceClass()) {
             case BluetoothClass.Device.Major.PHONE: return "Celular o teléfono";
             case BluetoothClass.Device.Major.COMPUTER: return "Computador";
-            case BluetoothClass.Device.Major.AUDIO_VIDEO: return "Equipo de audio o video";
+            case BluetoothClass.Device.Major.AUDIO_VIDEO: return "Dispositivo de audio o video";
             case BluetoothClass.Device.Major.PERIPHERAL: return "Accesorio · teclado, mouse u otro";
-            case BluetoothClass.Device.Major.IMAGING: return "Impresora o equipo de imagen";
+            case BluetoothClass.Device.Major.IMAGING: return "Impresora o dispositivo de imagen";
             case BluetoothClass.Device.Major.WEARABLE: return "Reloj u otro accesorio personal";
             default: return "Otro dispositivo · tipo sin identificar";
         }
@@ -437,7 +448,9 @@ public class MainActivity extends Activity {
 
     private void renderSlots() {
         if (slots == null || isDestroyed() || adjustingVolume) return;
-        slots.removeAllViews(); volumeBars.clear();
+        slots.removeAllViews();
+        mediaVolumeBar = null;
+        mediaVolumeLevel = null;
         List<AudioOutputs.Entry> entries = outputs.panelEntries(connections);
         DevicesWidget.publish(this, entries);
         renderedPanelState = panelState(entries);
@@ -458,6 +471,12 @@ public class MainActivity extends Activity {
             LinearLayout text = column(); row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
             text.addView(label((i + 1) + ". " + entry.name, 16, INK, true));
             text.addView(label(entry.connected ? entry.detail : "Abrir configuración de Bluetooth", 12, muted, false));
+            if (entry.connected) {
+                Button unlink = button("Desvincular dispositivo", v -> showUnlinkInstructions(entry.name));
+                unlink.setTextSize(13);
+                unlink.setContentDescription("Desvincular " + entry.name);
+                text.addView(unlink, new LinearLayout.LayoutParams(-2, -2));
+            }
             TextView check = label(entry.connected ? "✓" : "+", 26, GREEN, true);
             check.setGravity(android.view.Gravity.CENTER);
             check.setContentDescription(entry.connected ? entry.name + ": conectado por Bluetooth" : "Conectar nuevo dispositivo");
@@ -475,11 +494,11 @@ public class MainActivity extends Activity {
             slots.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         }
         slots.addView(label("✓ indica conexión Bluetooth, no que ambos estén sonando.", 12, muted, false));
-        Button volumeHeading = button("Volumen por dispositivo " + (volumeExpanded ? "▴" : "▾"), v -> {
+        Button volumeHeading = button("Volumen multimedia " + (volumeExpanded ? "▴" : "▾"), v -> {
             volumeExpanded = !volumeExpanded;
             renderSlots();
         });
-        volumeHeading.setContentDescription("Volumen por dispositivo. " + (volumeExpanded ? "Contraer" : "Desplegar"));
+        volumeHeading.setContentDescription("Volumen multimedia. " + (volumeExpanded ? "Contraer" : "Desplegar"));
         volumeHeading.setBackgroundColor(Color.TRANSPARENT);
         volumeHeading.setTextColor(INK);
         volumeHeading.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
@@ -487,57 +506,37 @@ public class MainActivity extends Activity {
         volumeHeading.setTextSize(16);
         slots.addView(volumeHeading);
         if (!volumeExpanded) return;
-        LinearLayout bank = new LinearLayout(this);
-        bank.setBackground(card(surface)); bank.setPadding(dp(8), dp(12), dp(8), dp(12));
+        LinearLayout bank = column();
+        bank.setBackground(card(surface));
+        bank.setPadding(dp(12), dp(8), dp(12), dp(8));
         slots.addView(bank);
-        boolean restricted = false;
-        for (int i = 0; i < entries.size(); i++) {
-            AudioOutputs.Entry entry = entries.get(i);
-            boolean available = volumeAvailable(entry);
-            restricted |= entry.connected && !entry.canToggle;
-            LinearLayout level = column(); level.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-            bank.addView(level, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView volumeLabel = label("", 20, INK, true); volumeLabel.setGravity(android.view.Gravity.CENTER);
-            level.addView(volumeLabel);
-            SeekBar volume = new VerticalVolumeBar(this); volume.setTag(volumeLabel);
-            volume.setMax(Math.max(1, entry.volumeMax)); volume.setProgress(AudioOutputs.displayedVolume(entry));
-            volume.setEnabled(available); volume.setContentDescription("Volumen de " + entry.name);
-            level.addView(volume, new LinearLayout.LayoutParams(dp(56), dp(180)));
-            volumeBars.put(entry.id, volume);
-            updateVolumeAppearance(volume, volumeLabel, available);
-            volumeLabel.setText(AudioOutputs.volumeText(entry));
-            TextView caption = label("Audio " + (i + 1), 14, INK, true);
-            caption.setGravity(android.view.Gravity.CENTER); level.addView(caption);
-            TextView name = label(entry.name, 11, muted, false); name.setMaxLines(2);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            name.setGravity(android.view.Gravity.CENTER); level.addView(name);
-            String state = !entry.connected ? "Sin conectar" : entry.known && !entry.selected
-                    ? "Desactivado" : available ? "Seleccionado" : "Sin control individual";
-            TextView detail = label(state, 11, muted, false); detail.setGravity(android.view.Gravity.CENTER);
-            level.addView(detail);
-            if (entry.connected) {
-                Button soundToggle = button(entry.known && entry.selected ? "Silenciar" : "Activar", v -> toggleOutput(entry.id));
-                soundToggle.setEnabled(entry.canToggle);
-                soundToggle.setContentDescription("Cambiar sonido de " + entry.name);
-                level.addView(soundToggle);
+        mediaVolumeLevel = label("", 16, INK, true);
+        bank.addView(mediaVolumeLevel);
+        mediaVolumeBar = new SeekBar(this);
+        mediaVolumeBar.setContentDescription("Volumen multimedia compartido");
+        bank.addView(mediaVolumeBar, new LinearLayout.LayoutParams(-1, dp(48)));
+        showMediaVolume(outputs.mediaVolume(connections));
+        mediaVolumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                if (!outputs.setMediaVolume(connections, progress))
+                    setStatus("El celular limitó o no permitió este cambio de volumen.");
+                AudioOutputs.MediaVolume actual = outputs.mediaVolume(connections);
+                if (adjustingVolume) mediaVolumeLevel.setText(mediaVolumeText(actual));
+                else showMediaVolume(actual);
             }
-            volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                    updateVolumeAppearance(bar, volumeLabel, bar.isEnabled());
-                    if (fromUser && !outputs.setVolume(entry.id, progress))
-                        setStatus("El celular no permitió cambiar este volumen.");
-                }
-                @Override public void onStartTrackingTouch(SeekBar bar) { adjustingVolume = true; }
-                @Override public void onStopTrackingTouch(SeekBar bar) {
-                    adjustingVolume = false;
-                    handler.postDelayed(() -> { if (active) renderSlots(); }, 300);
-                }
-            });
+            @Override public void onStartTrackingTouch(SeekBar bar) { adjustingVolume = true; }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                adjustingVolume = false;
+                refreshMediaVolume();
+            }
+        });
+        bank.addView(label("Juntos muestra el volumen multimedia del celular. Puedes cambiarlo aquí o con los controles de Bluetooth.", 12, muted, false));
+        for (AudioOutputs.Entry entry : entries) {
+            if (!entry.connected || !entry.canToggle) continue;
+            Button soundToggle = button((entry.selected ? "Silenciar " : "Activar ") + entry.name, v -> toggleOutput(entry.id));
+            bank.addView(soundToggle);
         }
-        slots.addView(label(restricted
-                ? "Gris: sin conexión o sin control individual disponible desde esta app."
-                : "Gris: sin conectar o desactivado. Al activar, se recupera el nivel anterior cuando Android permite controlarlo.",
-                12, muted, false));
     }
     private void toggleOutput(String routeId) {
         int mode = audioManager.getMode();
@@ -553,48 +552,39 @@ public class MainActivity extends Activity {
                 Boolean after = outputSelected(routeId);
                 if (before == null || after == null || before.equals(after)) setStatus("El celular no confirmó el cambio de salida. La selección se mantiene como la informa Android.");
             }, 1600);
-        } else setStatus("Este celular no permite activar o quitar este equipo directamente desde la app.");
+        } else setStatus("Este celular no permite activar o quitar este dispositivo directamente desde la app.");
     }
 
-    private void refreshDeviceVolumes() {
+    private void refreshMediaVolume() {
         if (adjustingVolume || outputs == null) return;
         List<AudioOutputs.Entry> entries = outputs.panelEntries(connections);
         DevicesWidget.publish(this, entries);
         if (!renderedPanelState.equals(panelState(entries))) { renderSlots(); return; }
-        for (AudioOutputs.Entry entry : entries) {
-            SeekBar bar = volumeBars.get(entry.id);
-            if (bar != null) {
-                bar.setEnabled(volumeAvailable(entry));
-                bar.setMax(Math.max(1, entry.volumeMax));
-                bar.setProgress(AudioOutputs.displayedVolume(entry));
-                updateVolumeAppearance(bar, (TextView) bar.getTag(), bar.isEnabled());
-                ((TextView) bar.getTag()).setText(AudioOutputs.volumeText(entry));
-            }
-        }
+        if (mediaVolumeBar != null) showMediaVolume(outputs.mediaVolume(connections));
     }
 
     private String panelState(List<AudioOutputs.Entry> entries) {
         StringBuilder state = new StringBuilder();
         for (AudioOutputs.Entry entry : entries)
-            state.append(entry.id).append('|').append(entry.connected).append(entry.known)
-                    .append(entry.selected).append(entry.canToggle).append(volumeAvailable(entry)).append(';');
+            state.append(entry.id).append('|').append(entry.deviceId).append('|')
+                    .append(entry.name).append('|').append(entry.detail).append('|').append(entry.icon).append('|')
+                    .append(entry.connected).append(entry.known)
+                    .append(entry.selected).append(entry.canToggle).append(';');
         return state.toString();
     }
 
-    private boolean volumeAvailable(AudioOutputs.Entry entry) {
-        int mode = audioManager.getMode();
-        return entry.connected && entry.selected && entry.volumeEditable && entry.volumeMax > 0
-                && mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION;
+    private void showMediaVolume(AudioOutputs.MediaVolume volume) {
+        mediaVolumeBar.setEnabled(volume.editable);
+        mediaVolumeBar.setMax(volume.max);
+        mediaVolumeBar.setMin(volume.min);
+        mediaVolumeBar.setProgress(volume.level);
+        mediaVolumeBar.setProgressTintList(ColorStateList.valueOf(volume.editable ? GREEN : muted));
+        mediaVolumeBar.setThumbTintList(ColorStateList.valueOf(volume.editable ? GREEN : muted));
+        mediaVolumeLevel.setText(mediaVolumeText(volume));
     }
 
-    private void updateVolumeAppearance(SeekBar bar, TextView label, boolean available) {
-        int percent = Math.round(100f * bar.getProgress() / Math.max(1, bar.getMax()));
-        int color = !available ? muted : Color.parseColor(percent <= 50 ? (dark ? "#79B8FF" : "#2167B5")
-                : percent <= 75 ? (dark ? "#F5D76E" : "#947000") : (dark ? "#FF9393" : "#C33434"));
-        bar.setProgressTintList(ColorStateList.valueOf(color));
-        bar.setThumbTintList(ColorStateList.valueOf(color));
-        label.setText(available ? percent + "%" : "—");
-        label.setTextColor(color);
+    private String mediaVolumeText(AudioOutputs.MediaVolume volume) {
+        return volume.editable ? "Compartido · " + volume.percent() + "%" : "Volumen compartido no disponible";
     }
 
     private Boolean outputSelected(String routeId) {
@@ -606,7 +596,7 @@ public class MainActivity extends Activity {
         String notificationLabel = DeviceNotificationService.running ? "Ocultar aviso de la barra" : "Mostrar aviso en la barra";
         new AlertDialog.Builder(this).setTitle("Configuración")
                 .setItems(new String[]{"Abrir ajustes de Bluetooth", notificationLabel,
-                        "Equipos guardados", "Diagnóstico de audio", "Ajustar volumen Bluetooth", "Privacidad y soporte"}, (dialog, which) -> {
+                        "Dispositivos guardados", "Diagnóstico de audio", "Cómo funciona el volumen", "Privacidad y soporte"}, (dialog, which) -> {
                     if (which == 0) openSettings(Settings.ACTION_BLUETOOTH_SETTINGS);
                     else if (which == 1) {
                         if (DeviceNotificationService.running) {
@@ -617,7 +607,7 @@ public class MainActivity extends Activity {
                             enableNotification(true);
                         }
                     } else if (which == 2) showSavedDevices();
-                    else if (which == 4) showBluetoothVolumeGuide();
+                    else if (which == 4) showMediaVolumeGuide();
                     else if (which == 5) showPrivacy();
                     else {
                         String report = outputs.diagnostic(connections);
@@ -648,39 +638,15 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    private void showBluetoothVolumeGuide() {
-        new AlertDialog.Builder(this).setTitle("Ajustar volumen Bluetooth")
-                .setItems(new String[]{"1. Habilitar opciones de desarrollador", "2. Inhabilitar volumen absoluto",
-                        "3. Reconectar y comprobar", "Audio dual del fabricante"}, (dialog, which) -> {
-                    if (which == 0) {
-                        new AlertDialog.Builder(this).setTitle("¿Abrir información del teléfono?")
-                                .setMessage("Para habilitar las opciones de desarrollador, toca 7 veces Número de compilación. En Xiaomi puede aparecer como Versión del SO o Versión de MIUI, dentro de la información detallada del teléfono.\n\nEl teléfono puede pedir tu PIN. Después vuelve a Juntos y elige el paso 2. Tú decides si activas esta opción en Ajustes.")
-                                .setPositiveButton("Abrir ajustes", (d, w) -> openSettings(Settings.ACTION_DEVICE_INFO_SETTINGS))
-                                .setNegativeButton("Cancelar", null).show();
-                    } else if (which == 1) {
-                        new AlertDialog.Builder(this).setTitle("Dónde encontrar volumen absoluto")
-                                .setMessage("En Xiaomi puede estar en los ajustes de cada equipo, en lugar de Opciones de desarrollador.\n\n1. Conecta el equipo y abre Ajustes → Bluetooth.\n2. Toca la flecha o ajustes junto a su nombre y revisa Audio.\n3. Si aparece Volumen absoluto o Mantener volumen consistente (Keep volume consistent), desactívalo para separar los volúmenes. Repite con el otro equipo. El nombre y la disponibilidad dependen del teléfono y del accesorio.\n\nSi usas Opciones de desarrollador, busca más abajo Inhabilitar volumen absoluto: en este caso el interruptor debe quedar ACTIVADO. Los registros Bluetooth HCI no son este ajuste.\n\nDespués desconecta y reconecta los equipos. Si ninguna opción aparece, Juntos no puede habilitarla ni verificar su estado. Esto no habilita por sí solo las barras independientes ni la reproducción simultánea. ¿Qué ajustes quieres abrir?")
-                                .setPositiveButton("Bluetooth", (d, w) -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS))
-                                .setNeutralButton("Desarrollador", (d, w) -> openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-                                .setNegativeButton("Cancelar", null).show();
-                    } else if (which == 2) {
-                        new AlertDialog.Builder(this).setTitle("¿Abrir Bluetooth para comprobar?")
-                                .setMessage("Desconecta y vuelve a conectar los equipos después del cambio. Prueba los botones de volumen de cada uno. No hace falta borrar el emparejamiento para empezar.\n\nQue los equipos estén conectados no confirma que todos reproduzcan audio. Al volver, Juntos actualizará los controles que el teléfono permita usar.")
-                                .setPositiveButton("Abrir Bluetooth", (d, w) -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS))
-                                .setNegativeButton("Cancelar", null).show();
-                    } else {
-                        new AlertDialog.Builder(this).setTitle("Audio dual del fabricante")
-                                .setMessage("Esta función depende del modelo y del sistema del teléfono. En Samsung compatibles se configura desde Salida multimedia en el panel rápido. No podemos confirmar esa función en tu Xiaomi.\n\nPuedes buscar Audio dual o Compartir audio en Ajustes. No existe un permiso que Juntos pueda pedir para añadir esa capacidad. ¿Quieres abrir Ajustes para revisar si tu teléfono la ofrece?")
-                                .setPositiveButton("Abrir ajustes", (d, w) -> openSettings(Settings.ACTION_SETTINGS))
-                                .setNegativeButton("Cancelar", null).show();
-                    }
-                }).setNegativeButton("Cerrar", null).show();
+    private void showMediaVolumeGuide() {
+        help("Cómo funciona el volumen", "Juntos usa el volumen multimedia del celular. Al conectar o reconectar un dispositivo, muestra el nivel que informa Android.\n\n"
+                + "Si ajustas el volumen desde Juntos o desde un dispositivo Bluetooth y Android registra el cambio, el nuevo nivel aparece en la app. El volumen de las llamadas se ajusta con los botones del celular durante la llamada.");
     }
 
     private void showSavedDevices() {
         String[] names = new String[2];
-        for (int i = 0; i < 2; i++) names[i] = (i + 1) + ". " + preferences.getString("name" + i, "Sin equipo guardado");
-        new AlertDialog.Builder(this).setTitle("Equipos guardados")
+        for (int i = 0; i < 2; i++) names[i] = (i + 1) + ". " + preferences.getString("name" + i, "Sin dispositivo guardado");
+        new AlertDialog.Builder(this).setTitle("Dispositivos guardados")
                 .setItems(names, (dialog, which) -> {
                     if (selected[which] == null) { openDiscovery(); return; }
                     new AlertDialog.Builder(this).setTitle(names[which]).setMessage("Guardado no significa conectado ni elegido para el sonido.")
@@ -771,8 +737,8 @@ public class MainActivity extends Activity {
         if (existing >= 0) { pairingOptions(device); return; }
         for (int i = 0; i < 2; i++) if (selected[i] == null) { saveSelection(i, device); return; }
         String[] choices = new String[2];
-        for (int i = 0; i < 2; i++) choices[i] = "Dispositivo " + (i + 1) + ": " + preferences.getString("name" + i, "Equipo guardado");
-        new AlertDialog.Builder(this).setTitle("¿Qué equipo guardado quieres reemplazar?")
+        for (int i = 0; i < 2; i++) choices[i] = "Dispositivo " + (i + 1) + ": " + preferences.getString("name" + i, "Dispositivo guardado");
+        new AlertDialog.Builder(this).setTitle("¿Qué dispositivo guardado quieres reemplazar?")
                 .setItems(choices, (dialog, which) -> saveSelection(which, device)).setNegativeButton("Cancelar", null).show();
     }
 
@@ -787,7 +753,7 @@ public class MainActivity extends Activity {
     private void pairingOptions(BluetoothDevice device) {
         if (bondState(device) == BluetoothDevice.BOND_NONE) {
             new AlertDialog.Builder(this).setTitle("Emparejar " + name(device))
-                    .setMessage("El equipo quedó guardado en la selección. Android te pedirá confirmar el emparejamiento.")
+                    .setMessage("El dispositivo quedó guardado en la selección. Android te pedirá confirmar el emparejamiento.")
                     .setPositiveButton("Emparejar", (dialog, which) -> {
                         if (!ready()) { toast("Revisa Bluetooth y los permisos."); return; }
                         stopScan();
@@ -798,18 +764,18 @@ public class MainActivity extends Activity {
                     }).setNegativeButton("Después", null).show();
         } else {
             new AlertDialog.Builder(this).setTitle(name(device))
-                    .setMessage(connectionLabel(device) + ".\n\nPara conectar o desconectar el audio, abre los ajustes. Quitar o reemplazar un equipo en la app solo cambia la selección guardada.")
+                    .setMessage(connectionLabel(device) + ".\n\nPara conectar o desconectar el audio, abre los ajustes. Quitar o reemplazar un dispositivo en la app solo cambia la selección guardada.")
                     .setPositiveButton("Abrir Bluetooth", (d, w) -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS))
                     .setNegativeButton("Cerrar", null).show();
         }
     }
 
     private void connectionHelp() {
-        help("Conectar otro equipo", "1. Emparejado significa guardado: no confirma que el equipo esté conectado para audio. La app solo muestra «Conectado» cuando Android informa una conexión de audio.\n\n"
-                + "2. Puedes guardar y emparejar más equipos en el teléfono. La selección de esta app tiene 2 espacios; al elegir otro, puedes reemplazar uno.\n\n"
+        help("Conectar otro dispositivo", "1. Emparejado significa guardado: no confirma que el dispositivo esté conectado para audio. La app solo muestra «Conectado» cuando Android informa una conexión de audio.\n\n"
+                + "2. Puedes guardar y emparejar más dispositivos en el teléfono. La selección de esta app tiene 2 espacios; al elegir otro, puedes reemplazar uno.\n\n"
                 + "3. En el Galaxy S23 Ultra, Dual Audio permite dos salidas de música a la vez. Abre Salida multimedia y desmarca el TV u otra salida que no quieras usar; marca los dos audífonos o parlantes deseados.\n\n"
                 + "4. Si el reloj toma las llamadas, abre los ajustes de Bluetooth, entra en las opciones del reloj y desactiva Llamadas / Audio de llamadas si aparece y no quieres usarlas allí. No hace falta quitarlo de la app para cambiar esa función.\n\n"
-                + "5. Si un equipo nuevo no aparece, ponlo en modo de emparejamiento y revisa si está conectado a otro celular o al TV. Algunos TV envían audio a audífonos, pero no reciben música del celular por Bluetooth. Revisa el manual del TV.\n\n"
+                + "5. Si un dispositivo nuevo no aparece, ponlo en modo de emparejamiento y revisa si está conectado a otro celular o al TV. Algunos TV envían audio a audífonos, pero no reciben música del celular por Bluetooth. Revisa el manual del TV.\n\n"
                 + "La conexión de datos o notificaciones de un reloj no cuenta por sí sola como salida de música. Esta app no puede ampliar los límites de conexión del teléfono.");
     }
 
@@ -819,7 +785,7 @@ public class MainActivity extends Activity {
                 + "2. Elige los audífonos, el manos libres, el reloj o el teléfono entre las opciones disponibles. Si quieres el celular, desactiva Bluetooth para esa llamada desde el botón de audio.\n\n"
                 + "3. Android usa el micrófono asociado a la ruta elegida. Esta app no puede elegir, por ejemplo, el sonido de un audífono y el micrófono de otro para una llamada del teléfono o de WhatsApp.\n\n"
                 + "Para WhatsApp u otra app de llamadas, usa el selector de audio dentro de esa llamada.\n\n"
-                + "Si un reloj recibe las llamadas sin que quieras, revisa su opción Llamadas / Audio de llamadas en los ajustes de Bluetooth. Dual Audio para música no significa que la llamada se escuche en dos equipos.");
+                + "Si un reloj recibe las llamadas sin que quieras, revisa su opción Llamadas / Audio de llamadas en los ajustes de Bluetooth. Dual Audio para música no significa que la llamada se escuche en dos dispositivos.");
     }
 
     private void help(String title, String message) {
@@ -846,13 +812,13 @@ public class MainActivity extends Activity {
             if (hasPermissions()) {
                 if (ready()) { connections.start(); loadPaired(); refreshConnectionUi(); }
                 if (preferences.getBoolean("notification_enabled", false)) enableNotification(false);
-            } else setStatus("Permite Bluetooth desde Conectar nuevo dispositivo para ver tus equipos.");
+            } else setStatus("Permite Bluetooth desde Conectar nuevo dispositivo para ver tus dispositivos.");
             return;
         }
         if (hasPermissions()) {
             if (discoveryDialog == null) openDiscovery(); else beginScan();
         } else new AlertDialog.Builder(this).setTitle("Permiso necesario")
-                .setMessage("Permite dispositivos cercanos (o ubicación en Android 8 a 11) para buscar equipos.")
+                .setMessage("Permite dispositivos cercanos (o ubicación en Android 8 a 11) para buscar dispositivos.")
                 .setPositiveButton("Ver permisos", (d, w) -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
                 .setNegativeButton("Cerrar", null).show();
     }
@@ -882,7 +848,7 @@ public class MainActivity extends Activity {
             player = MediaPlayer.create(this, R.raw.prueba_ascensor, attributes, 0);
             if (player == null) throw new IllegalStateException("Audio unavailable");
             player.setOnCompletionListener(media -> {
-                stopSound(); soundStatus.setText("Sonido terminado. Comprueba en qué equipos lo escuchaste.");
+                stopSound(); soundStatus.setText("Sonido terminado. Comprueba en qué dispositivos lo escuchaste.");
             });
             player.setOnErrorListener((media, what, extra) -> { stopSound(); toast("No se pudo reproducir el sonido."); return true; });
             player.start(); soundButton.setText("Detener sonido"); handler.post(soundProgress);
@@ -915,6 +881,13 @@ public class MainActivity extends Activity {
                     .setMessage("El teléfono no permite abrir esta pantalla directamente. Busca la opción en Ajustes del teléfono. Para Opciones de desarrollador, habilítalas primero desde la información del teléfono.")
                     .setPositiveButton("Entendido", null).show();
         }
+    }
+    private void showUnlinkInstructions(String deviceName) {
+        new AlertDialog.Builder(this).setTitle("Desvincular dispositivo")
+                .setMessage("En los ajustes de Bluetooth, abre las opciones de «" + deviceName
+                        + "» y toca Desvincular u Olvidar. Tendrás que emparejarlo de nuevo para volver a usarlo.")
+                .setPositiveButton("Abrir Bluetooth", (dialog, which) -> openDiscovery())
+                .setNegativeButton("Cancelar", null).show();
     }
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }

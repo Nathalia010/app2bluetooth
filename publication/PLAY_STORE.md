@@ -1,11 +1,11 @@
-# Preparación para Google Play — Juntos Bluetooth 0.7.2
+# Preparación para Google Play — Juntos Bluetooth 0.7.10
 
-Estado: preparación técnica local. No se ha subido ni publicado en Play Console y no se garantiza aprobación. Aplicación Android `com.karen.juntos`, versionCode 29, targetSdk 36. No afecta a la versión de Windows.
+Aplicación Android `com.juntosbluetooth.app`, versionCode 37, targetSdk 36. Usa ese identificador para la ficha y para la prueba interna de Google Play.
 
 ## Entregables
 
-- `app/build/outputs/bundle/release/app-release.aab`: bundle de publicación firmado, sin modo depuración.
-- `app/build/outputs/apk/debug/juntos-0.7.2.apk`: APK de prueba que conserva la firma anterior para instalar sobre las versiones de pruebas.
+- `app/build/outputs/bundle/release/juntos-0.7.10-play.aab`: bundle de publicación firmado y optimizado con R8. Incluye el mapa de desofuscación para Google Play.
+- `app/build/outputs/mapping/release/juntos-0.7.10-mapping.txt`: copia del mapa de desofuscación de la versión 37 para guardar junto al AAB.
 - `publication/privacy.html`: política para alojar como página pública HTTPS. Contacto: knathaliabiscunda@gmail.com. También está disponible dentro de Configuración → Privacidad y soporte.
 - Publicidad: espacio reservado, sin SDK, tráfico publicitario ni ingresos. Todavía no hay anuncios reales ni identificador publicitario. Antes de incorporar AdMob se necesitan sus identificadores, integración y pruebas de consentimiento, actualización de privacidad y de las declaraciones en Play Console.
 
@@ -13,12 +13,12 @@ Estado: preparación técnica local. No se ha subido ni publicado en Play Consol
 
 La clave de carga de Play es independiente de la del prototipo. Los archivos privados `.signing/play-upload.p12` y `.signing/play-upload.properties` están excluidos de Git. Guarda una copia segura de ambos fuera de este equipo; el archivo properties contiene contraseñas y no se debe compartir. El archivo `.signing/play-upload-certificate.pem` solo contiene el certificado público.
 
-La tarea `verifyPlaySigning` impide usar el certificado de depuración en release. La compilación debug conserva la identidad instalada. Si el paquete ya existe en una cuenta de Play, usa la clave de carga registrada allí; no intentes reemplazarla con esta sin seguir el proceso de Play Console. Para una app nueva, configura Play App Signing. La app instalada desde Play tendrá la firma de publicación y puede no instalarse encima del prototipo; conserva lo necesario antes de desinstalar la versión de prueba.
+La tarea `verifyPlaySigning` impide usar el certificado de depuración en release. Si el paquete ya existe en una cuenta de Play, usa la clave de carga registrada allí. Para una app nueva, configura Play App Signing. Si instalaste el APK de depuración con `com.juntosbluetooth.app`, la firma diferente puede requerir desinstalarlo antes de instalar la prueba de Play.
 
 Comando local, con JAVA_HOME y ANDROID_HOME configurados como en el README:
 
 ```powershell
-.\gradlew.bat :app:bundleRelease :app:lintRelease --offline --no-daemon
+.\gradlew.bat :app:verifyPlayBundle :app:lintRelease --offline --no-daemon
 ```
 
 ## Pasos pendientes en Play Console

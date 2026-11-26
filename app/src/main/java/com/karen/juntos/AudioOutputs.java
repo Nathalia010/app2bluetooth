@@ -23,7 +23,7 @@ import java.util.Map;
 /** Actual routing selections, separate from pairing, connection and saved favorites. */
 final class AudioOutputs {
     static final class Entry {
-        final String id, name, detail;
+        final String id, deviceId, name, detail;
         final boolean selected, known;
         final int icon;
         final int volume, volumeMax;
@@ -38,7 +38,11 @@ final class AudioOutputs {
         }
         Entry(String id, String name, String detail, boolean selected, boolean known, int icon,
                 int volume, int volumeMax, boolean volumeEditable, boolean canToggle, boolean connected) {
-            this.id = id; this.name = name; this.detail = detail;
+            this(id, id, name, detail, selected, known, icon, volume, volumeMax, volumeEditable, canToggle, connected);
+        }
+        private Entry(String id, String deviceId, String name, String detail, boolean selected, boolean known, int icon,
+                int volume, int volumeMax, boolean volumeEditable, boolean canToggle, boolean connected) {
+            this.id = id; this.deviceId = deviceId; this.name = name; this.detail = detail;
             this.selected = selected; this.known = known; this.icon = icon;
             this.volume = volume; this.volumeMax = volumeMax;
             this.volumeEditable = volumeEditable; this.canToggle = canToggle;
@@ -46,7 +50,23 @@ final class AudioOutputs {
         }
     }
 
+    static final class MediaVolume {
+        final int level, min, max;
+        final boolean editable;
+
+        MediaVolume(int level, int min, int max, boolean editable) {
+            this.level = level;
+            this.min = min;
+            this.max = max;
+            this.editable = editable;
+        }
+
+        int clamp(int value) { return Math.max(min, Math.min(max, value)); }
+        int percent() { return Math.round(100f * level / Math.max(1, max)); }
+    }
+
     private final Context context;
+    private final AudioManager audio;
     private final Runnable changed;
     private Backend backend;
     private BluetoothAudioState observedConnections;
@@ -54,6 +74,7 @@ final class AudioOutputs {
     private final OutputVolumeMemory volumeMemory;
     AudioOutputs(Context context, Runnable changed) {
         this.context = context; this.changed = changed;
+        audio = context.getSystemService(AudioManager.class);
         panelPreferences = context.getSharedPreferences("output_panel", Context.MODE_PRIVATE);
         volumeMemory = new OutputVolumeMemory(context.getSharedPreferences("output_volumes", Context.MODE_PRIVATE));
     }
@@ -70,69 +91,112 @@ final class AudioOutputs {
 
     List<Entry> entries(BluetoothAudioState connections) {
         observedConnections = connections;
-        List<Entry> entries = new ArrayList<>();
-        List<BluetoothDevice> connected = connections.connectedDevices();
-        MediaOutputSnapshot media = MediaOutputSnapshot.read(context);
-        if (Build.VERSION.SDK_INT >= 30 && backend != null) {
-            try { entries.addAll(backend.entries(connected.size() > 1)); }
-            catch (RuntimeException ignored) { /* Unknown routing state must not become a tick. */ }
-        }
-        for (BluetoothDevice device : connected) {
-            String name = null;
-            try { name = device.getName(); } catch (SecurityException ignored) { }
-            if (name == null || name.trim().isEmpty()) name = "Equipo Bluetooth";
-            boolean alreadyShown = false;
-            // Deduplicate labels only. All actionable rows still use the exact system route ID.
-            // Never infer the selected state of a Bluetooth address from its display name.
-            int icon = deviceIcon(device);
-            for (int i = 0; i < entries.size(); i++) {
-                Entry entry = entries.get(i);
-                if (entry.id.startsWith("bt:")) continue;
-                if (!entry.name.equalsIgnoreCase(name)) continue;
-                if (connected.size() > 1 && !entry.canToggle) {
-                    // Replace a non-actionable label with the physical device below, without
-                    // transferring route control or inferring identity from the display name.
-                    entries.remove(i--); continue;
-                }
-                alreadyShown = true;
-                // Display metadata only; selection and controls retain the exact route identity.
-                if (entry.icon == R.drawable.ic_bluetooth && icon != R.drawable.ic_bluetooth)
-                    entries.set(i, new Entry(entry.id, entry.name, entry.detail, entry.selected, entry.known, icon,
-                            entry.volume, entry.volumeMax, entry.volumeEditable, entry.canToggle, entry.connected));
-            }
-            if (!alreadyShown) {
-                boolean detected = media.includes(device.getAddress());
-                entries.add(new Entry("bt:" + device.getAddress(), name,
-                        detected ? "Salida multimedia detectada · control individual no disponible"
-                                : connections.summary(device.getAddress()) + " · selección sin confirmar",
-                        detected, detected, icon));
-            }
-        }
+        List<Entry> entries = connectedEntries(connections);
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
             if (entry.selected && entry.volumeEditable)
                 volumeMemory.reconcile(entry.id, entry.volume, System.currentTimeMillis());
             boolean muted = entry.selected && entry.volumeEditable && entry.volume == 0 && volumeMemory.muted(entry.id);
-            if (muted) entries.set(i, new Entry(entry.id, entry.name, "Silenciado desde Juntos",
+            if (muted) entries.set(i, new Entry(entry.id, entry.deviceId, entry.name, "Silenciado desde Juntos",
                     false, true, entry.icon, 0, entry.volumeMax, false, entry.volumeEditable || entry.canToggle, entry.connected));
-            else if (entry.volumeEditable) entries.set(i, new Entry(entry.id, entry.name, entry.detail,
+            else if (entry.volumeEditable) entries.set(i, new Entry(entry.id, entry.deviceId, entry.name, entry.detail,
                     entry.selected, entry.known, entry.icon, entry.volume, entry.volumeMax, true, true, entry.connected));
         }
         return entries;
     }
 
     List<Entry> panelEntries(BluetoothAudioState connections) {
-        List<Entry> candidates = entries(connections);
-        if (connections.connectedDevices().isEmpty()) candidates.clear();
-        else candidates.removeIf(entry -> entry.icon == R.drawable.ic_phone);
-        return new OutputPanel(panelPreferences).select(candidates);
+        return new OutputPanel(panelPreferences).select(entries(connections));
     }
-    static int displayedVolume(Entry entry) { return !entry.connected || entry.known && !entry.selected ? 0 : entry.volume; }
 
-    static String volumeText(Entry entry) {
-        if (!entry.connected || entry.known && !entry.selected) return "0%";
-        return entry.volumeEditable && entry.volumeMax > 0
-                ? Math.round(100f * entry.volume / entry.volumeMax) + "%" : "—";
+    private List<Entry> connectedEntries(BluetoothAudioState connections) {
+        List<Entry> devices = new ArrayList<>();
+        List<BluetoothDevice> connected = connections.connectedDevices();
+        if (connected.isEmpty()) return devices;
+
+        MediaOutputSnapshot media = MediaOutputSnapshot.read(context);
+        Map<String, String> factoryNames = new LinkedHashMap<>();
+        for (BluetoothDevice device : connected) {
+            String address = device.getAddress();
+            String id = "bt:" + address;
+            String name = null, alias = null;
+            try {
+                name = device.getName();
+                if (Build.VERSION.SDK_INT >= 30) alias = device.getAlias();
+            } catch (SecurityException ignored) { /* Fall back to the name read so far. */ }
+            if (hasName(alias) || hasName(name)) factoryNames.put(id, name);
+            String displayName = hasName(alias) ? alias : hasName(name) ? name : "Dispositivo Bluetooth";
+            boolean detected = media.includes(address);
+            devices.add(new Entry(id, displayName,
+                    detected ? "Salida multimedia detectada"
+                            : connections.summary(address) + " · selección sin confirmar",
+                    detected, detected, deviceIcon(device)));
+        }
+        if (Build.VERSION.SDK_INT >= 30 && backend != null) {
+            try { return mergeConnectedRoutes(devices, factoryNames, backend.entries(connected.size() > 1)); }
+            catch (RuntimeException ignored) { /* Profile connections are still known without routes. */ }
+        }
+        return devices;
+    }
+
+    static List<Entry> mergeConnectedRoutes(List<Entry> devices, Map<String, String> factoryNames, List<Entry> routes) {
+        // Routes can provide controls, but only Bluetooth profile connections create rows.
+        Map<String, List<Entry>> matches = new LinkedHashMap<>();
+        for (Entry route : routes) {
+            if (!route.connected || !hasName(route.name)) continue;
+            Entry match = null;
+            for (Entry device : devices) {
+                if (!factoryNames.containsKey(device.deviceId)) continue;
+                if (!sameName(route.name, device.name) && !sameName(route.name, factoryNames.get(device.deviceId))) continue;
+                if (match != null) { match = null; break; }
+                match = device;
+            }
+            if (match != null) matches.computeIfAbsent(match.deviceId, key -> new ArrayList<>()).add(route);
+        }
+        List<Entry> result = new ArrayList<>(devices.size());
+        for (Entry device : devices) {
+            List<Entry> deviceRoutes = matches.get(device.deviceId);
+            if (deviceRoutes == null || deviceRoutes.size() != 1) {
+                result.add(device);
+                continue;
+            }
+            Entry route = deviceRoutes.get(0);
+            if (!route.known && !route.canToggle) {
+                result.add(device);
+                continue;
+            }
+            int icon = device.icon == R.drawable.ic_bluetooth ? route.icon : device.icon;
+            result.add(new Entry(route.id, device.deviceId, device.name, route.detail, route.selected, route.known,
+                    icon, route.volume, route.volumeMax, route.volumeEditable, route.canToggle, true));
+        }
+        return result;
+    }
+
+    private static boolean hasName(String name) { return name != null && !name.trim().isEmpty(); }
+
+    private static boolean sameName(String first, String second) {
+        return hasName(second) && first.trim().equalsIgnoreCase(second.trim());
+    }
+    MediaVolume mediaVolume(BluetoothAudioState connections) {
+        if (connections.connectedDevices().isEmpty()) return new MediaVolume(0, 0, 1, false);
+        int min = Build.VERSION.SDK_INT >= 28 ? audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) : 0;
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int level = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        return new MediaVolume(level, min, max, max > min && !audio.isVolumeFixed() && audio.getMode() == AudioManager.MODE_NORMAL);
+    }
+
+    boolean setMediaVolume(BluetoothAudioState connections, int level) {
+        // Only explicit controls call this method. Refresh before writing in case the
+        // last Bluetooth device disconnected while the user was interacting with a control.
+        connections.refresh();
+        MediaVolume current = mediaVolume(connections);
+        if (!current.editable) return false;
+        int target = current.clamp(level);
+        if (target == current.level) return true;
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            return audio.getStreamVolume(AudioManager.STREAM_MUSIC) == target;
+        } catch (SecurityException ex) { return false; }
     }
 
     private static int deviceIcon(BluetoothDevice device) {
@@ -160,7 +224,8 @@ final class AudioOutputs {
             // A sole controllable output can be silenced without disconnecting it.
             // A grouped session is never muted as if it were one physical member.
             Entry entry = currentEntry(routeId);
-            if (entry != null && entry.selected && entry.volumeEditable) {
+            if (entry == null) return false;
+            if (entry.selected && entry.volumeEditable) {
                 long now = System.currentTimeMillis();
                 volumeMemory.reconcile(routeId, entry.volume, now);
                 if (volumeMemory.pending(routeId, now)) return false;
@@ -168,27 +233,13 @@ final class AudioOutputs {
                 int target = mute ? 0 : volumeMemory.restoredVolume(routeId, entry.volumeMax, entry.volume);
                 if (mute) volumeMemory.remember(routeId, entry.volume, entry.volumeMax);
                 volumeMemory.requestMute(routeId, mute, target, now);
-                if (!backend.setVolume(routeId, target)) { volumeMemory.cancelRequest(routeId); return false; }
+                if (!setMediaVolume(observedConnections, target)) { volumeMemory.cancelRequest(routeId); return false; }
                 Entry actual = currentEntry(routeId);
                 if (actual != null) volumeMemory.reconcile(routeId, actual.volume, now);
                 changed.run();
                 return true;
             }
-            return backend.requestToggle(routeId);
-        }
-        catch (RuntimeException ignored) { return false; }
-    }
-
-    boolean setVolume(String routeId, int volume) {
-        if (Build.VERSION.SDK_INT < 30 || backend == null) return false;
-        try {
-            if (volumeMemory.muted(routeId) || volumeMemory.pending(routeId, System.currentTimeMillis())) return false;
-            Entry before = currentEntry(routeId);
-            if (before == null || !before.selected || !before.volumeEditable) return false;
-            boolean accepted = backend.setVolume(routeId, volume);
-            Entry actual = currentEntry(routeId);
-            if (accepted && actual != null) volumeMemory.remember(routeId, actual.volume, actual.volumeMax);
-            return accepted;
+            return entry.canToggle && backend.requestToggle(routeId);
         }
         catch (RuntimeException ignored) { return false; }
     }
@@ -196,7 +247,7 @@ final class AudioOutputs {
     private Entry currentEntry(String routeId) {
         if (observedConnections == null) return null;
         observedConnections.refresh();
-        for (Entry entry : backend.entries(observedConnections.connectedDevices().size() > 1))
+        for (Entry entry : connectedEntries(observedConnections))
             if (entry.id.equals(routeId)) return entry;
         return null;
     }
@@ -215,7 +266,7 @@ final class AudioOutputs {
                 + "\nIdentidades Bluetooth expuestas: " + media.bluetoothAddresses.size() + "\n" + media.status
                 + "\n\nLas salidas previstas no confirman que se esté reproduciendo audio."
                 + "\nUna casilla con guion significa que no se puede confirmar su selección."
-                + "\nNo se incluyen nombres de equipos ni direcciones Bluetooth en este informe.";
+                + "\nNo se incluyen nombres de dispositivos ni direcciones Bluetooth en este informe.";
     }
 
     @TargetApi(30)
@@ -272,31 +323,29 @@ final class AudioOutputs {
             }
             List<Entry> result = new ArrayList<>();
             for (MediaRoute2Info route : routes.values()) {
+                if (!route.isSystemRoute()) continue;
                 boolean isSelected = contains(selected, route.getId());
                 int icon = R.drawable.ic_bluetooth;
                 if (Build.VERSION.SDK_INT >= 34) {
                     switch (route.getType()) {
-                        case MediaRoute2Info.TYPE_BUILTIN_SPEAKER: icon = R.drawable.ic_phone; break;
-                        case MediaRoute2Info.TYPE_REMOTE_SPEAKER: icon = R.drawable.ic_speaker; break;
-                        case MediaRoute2Info.TYPE_REMOTE_TV: icon = R.drawable.ic_tv; break;
+                        case MediaRoute2Info.TYPE_BLUETOOTH_A2DP:
+                        case MediaRoute2Info.TYPE_UNKNOWN: break;
                         case MediaRoute2Info.TYPE_BLE_HEADSET:
-                        case MediaRoute2Info.TYPE_WIRED_HEADSET:
-                        case MediaRoute2Info.TYPE_WIRED_HEADPHONES:
-                        case MediaRoute2Info.TYPE_USB_HEADSET:
                         case MediaRoute2Info.TYPE_HEARING_AID: icon = R.drawable.ic_headphones; break;
+                        default: continue;
                     }
                 }
                 boolean canToggle = contains(isSelected ? controller.getDeselectableRoutes() : controller.getSelectableRoutes(), route.getId());
                 // A single public system route can conceal duplicated OEM outputs. Do not
                 // represent it as an exclusive physical selection or individual volume.
-                boolean uncertain = multipleBluetoothConnections && route.isSystemRoute() && !canToggle;
-                boolean localVolume = !uncertain && route.isSystemRoute() && selected.size() == 1 && isSelected;
+                boolean uncertain = multipleBluetoothConnections && !canToggle;
+                boolean localVolume = !multipleBluetoothConnections && selected.size() == 1 && isSelected;
                 result.add(new Entry(route.getId(), route.getName().toString(),
                         uncertain ? "Selección individual sin confirmar" : isSelected ? "Ruta indicada por Android" : canToggle ? "Disponible · marca la casilla para elegir" : "Selección directa no disponible en este celular",
                         !uncertain && isSelected, !uncertain, icon,
-                        localVolume ? audio.getStreamVolume(AudioManager.STREAM_MUSIC) : selected.size() == 1 && isSelected ? controller.getVolume() : route.getVolume(),
-                        localVolume ? audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : selected.size() == 1 && isSelected ? controller.getVolumeMax() : route.getVolumeMax(),
-                        !uncertain && (localVolume ? !audio.isVolumeFixed() : selected.size() == 1 && isSelected && controller.getVolumeHandling() == MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE),
+                        localVolume ? audio.getStreamVolume(AudioManager.STREAM_MUSIC) : route.getVolume(),
+                        localVolume ? audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : route.getVolumeMax(),
+                        localVolume && !audio.isVolumeFixed(),
                         canToggle, isSelected || contains(controller.getSelectableRoutes(), route.getId())
                                 || route.getConnectionState() == MediaRoute2Info.CONNECTION_STATE_CONNECTED));
             }
@@ -319,23 +368,6 @@ final class AudioOutputs {
             }
             // Transfer can replace other outputs. Do not use it to pretend to add a second output.
             return false;
-        }
-        boolean setVolume(String routeId, int volume) {
-            MediaRouter2.RoutingController controller = router.getSystemController();
-            List<MediaRoute2Info> selected = controller.getSelectedRoutes();
-            // Never present a group volume as an independent volume for one of its members.
-            if (selected.size() != 1 || !selected.get(0).getId().equals(routeId)) return false;
-            int mode = audio.getMode();
-            if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) return false;
-            if (selected.get(0).isSystemRoute()) {
-                if (audio.isVolumeFixed()) return false;
-                int target = Math.max(0, Math.min(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), volume));
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
-                return audio.getStreamVolume(AudioManager.STREAM_MUSIC) == target;
-            }
-            if (controller.getVolumeHandling() != MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE) return false;
-            controller.setVolume(Math.max(0, Math.min(controller.getVolumeMax(), volume)));
-            return true;
         }
         static boolean contains(List<MediaRoute2Info> routes, String id) {
             for (MediaRoute2Info route : routes) if (route.getId().equals(id)) return true;

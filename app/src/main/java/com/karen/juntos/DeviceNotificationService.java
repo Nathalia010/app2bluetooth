@@ -116,7 +116,8 @@ public class DeviceNotificationService extends Service {
         } else if (running && intent != null && TOGGLE_OUTPUT.equals(intent.getAction())) {
             toggleOutput(intent.getStringExtra(ROUTE_ID));
         } else if (running && intent != null && VOLUME.equals(intent.getAction())) {
-            adjustVolume(intent.getStringExtra(ROUTE_ID), intent.getIntExtra("direction", 0));
+            if (intent.getStringExtra(ROUTE_ID) == null) adjustVolume(intent.getIntExtra("direction", 0));
+            else update();
         } else if (running) update();
         return START_NOT_STICKY;
     }
@@ -157,30 +158,19 @@ public class DeviceNotificationService extends Service {
         return PendingIntent.getService(this, request, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private boolean volumeAvailable(AudioOutputs.Entry entry) {
-        int mode = getSystemService(AudioManager.class).getMode();
-        return entry.connected && entry.selected && entry.volumeEditable && entry.volumeMax > 0
-                && mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION;
-    }
-
-    private PendingIntent volumeIntent(AudioOutputs.Entry entry, int direction) {
+    private PendingIntent volumeIntent(int direction) {
         Intent intent = new Intent(this, DeviceNotificationService.class).setAction(VOLUME)
-                .setData(android.net.Uri.parse("juntos://volume/" + android.net.Uri.encode(entry.id) + "/" + direction))
-                .putExtra(ROUTE_ID, entry.id).putExtra("direction", direction);
+                .setData(android.net.Uri.parse("juntos://volume/shared/" + direction))
+                .putExtra("direction", direction);
         return PendingIntent.getService(this, 40, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private void adjustVolume(String routeId, int direction) {
+    private void adjustVolume(int direction) {
         if (direction != -1 && direction != 1) return;
-        feedback = "Control de volumen no disponible para esta salida.";
-        // Re-read the route: actions from an older notification cannot grant control.
-        for (AudioOutputs.Entry entry : outputs.entries(connections)) {
-            if (!entry.id.equals(routeId) || !volumeAvailable(entry)) continue;
-            int step = Math.max(1, Math.round(entry.volumeMax * 0.05f));
-            int target = Math.max(0, Math.min(entry.volumeMax, entry.volume + direction * step));
-            feedback = outputs.setVolume(entry.id, target) ? null : "El celular limitó o rechazó el cambio de volumen.";
-            break;
-        }
+        connections.refresh();
+        AudioOutputs.MediaVolume volume = outputs.mediaVolume(connections);
+        feedback = outputs.setMediaVolume(connections, volume.level + direction) ? null
+                : "El celular limitó o no permitió el cambio de volumen multimedia.";
         update();
         handler.removeCallbacks(refresh); handler.postDelayed(refresh, 400);
     }
@@ -212,33 +202,18 @@ public class DeviceNotificationService extends Service {
         int[] checkIds = {R.id.notification_check_1, R.id.notification_check_2};
         int[] stateIds = {R.id.notification_state_1, R.id.notification_state_2};
         int[] iconIds = {R.id.notification_icon_1, R.id.notification_icon_2};
-        int[] volumeIds = {R.id.notification_volume_1, R.id.notification_volume_2};
-        int[] minusIds = {R.id.notification_minus_1, R.id.notification_minus_2};
-        int[] plusIds = {R.id.notification_plus_1, R.id.notification_plus_2};
         for (int i = 0; i < 2; i++) {
             expanded.setViewVisibility(rowIds[i], i < rows.size() ? View.VISIBLE : View.GONE);
             if (i >= rows.size()) continue;
             AudioOutputs.Entry entry = rows.get(i);
-            boolean editable = volumeAvailable(entry);
             String state = !entry.connected ? "Sin conectar" : entry.known ? (entry.selected ? "Seleccionado" : "Desactivado") : "Sin confirmar";
-            String level = AudioOutputs.volumeText(entry);
-            expanded.setTextViewText(nameIds[i], (i + 1) + ". " + entry.name + " · " + level);
-            expanded.setContentDescription(nameIds[i], entry.name + ". " + entry.detail + ". Volumen: " + level);
+            expanded.setTextViewText(nameIds[i], (i + 1) + ". " + entry.name);
+            expanded.setContentDescription(nameIds[i], entry.name + ". " + entry.detail);
             expanded.setTextViewText(stateIds[i], state);
             expanded.setImageViewResource(iconIds[i], entry.icon);
-            expanded.setProgressBar(volumeIds[i], Math.max(1, entry.volumeMax), editable ? AudioOutputs.displayedVolume(entry) : 0, false);
-            expanded.setFloat(volumeIds[i], "setAlpha", editable ? 1f : 0.35f);
-            expanded.setContentDescription(minusIds[i], "Bajar volumen de " + entry.name);
-            expanded.setContentDescription(plusIds[i], "Subir volumen de " + entry.name);
-            expanded.setViewVisibility(minusIds[i], editable ? View.VISIBLE : View.INVISIBLE);
-            expanded.setViewVisibility(plusIds[i], editable ? View.VISIBLE : View.INVISIBLE);
-            expanded.setBoolean(minusIds[i], "setEnabled", editable);
-            expanded.setBoolean(plusIds[i], "setEnabled", editable);
-            expanded.setOnClickPendingIntent(minusIds[i], volumeIntent(entry, -1));
-            expanded.setOnClickPendingIntent(plusIds[i], volumeIntent(entry, 1));
             expanded.setImageViewResource(checkIds[i], entry.known ? (entry.selected ? R.drawable.ic_checkbox_checked : R.drawable.ic_checkbox_unchecked) : R.drawable.ic_checkbox_unknown);
             expanded.setContentDescription(checkIds[i], entry.name + ". " + state + ". "
-                    + (entry.canToggle ? (entry.selected ? "Desactivar sonido." : "Activar sonido y recuperar volumen.") : "Control individual no disponible desde esta app."));
+                    + (entry.canToggle ? (entry.selected ? "Desactivar sonido." : "Activar sonido.") : "Selección de salida no disponible desde Juntos."));
             expanded.setBoolean(checkIds[i], "setEnabled", entry.connected && entry.canToggle);
             expanded.setFloat(checkIds[i], "setAlpha", entry.canToggle ? 1f : 0.5f);
             PendingIntent toggle = toggleIntent(i + 1, entry);
@@ -247,9 +222,14 @@ public class DeviceNotificationService extends Service {
             expanded.setOnClickPendingIntent(stateIds[i], toggle);
             expanded.setOnClickPendingIntent(checkIds[i], toggle);
         }
+        AudioOutputs.MediaVolume volume = outputs.mediaVolume(connections);
+        expanded.setViewVisibility(R.id.notification_media_volume, volume.editable ? View.VISIBLE : View.GONE);
+        expanded.setTextViewText(R.id.notification_volume_level, "Volumen multimedia · " + volume.percent() + "%");
+        expanded.setOnClickPendingIntent(R.id.notification_minus, volumeIntent(-1));
+        expanded.setOnClickPendingIntent(R.id.notification_plus, volumeIntent(1));
         String hint = rows.stream().noneMatch(entry -> entry.connected)
-                ? "Sin equipos Bluetooth conectados. Abre Juntos para vincular uno."
-                : "Casilla: activar/desactivar sonido. Gris: sin control individual disponible.";
+                ? "Sin dispositivos Bluetooth conectados. Abre Juntos para vincular uno."
+                : "Casilla: activar o desactivar sonido cuando el celular lo permite.";
         if (feedback != null) hint = feedback;
         expanded.setTextViewText(R.id.notification_hint, hint);
         PendingIntent stop = PendingIntent.getService(this, 30, new Intent(this, DeviceNotificationService.class).setAction(STOP),
@@ -260,10 +240,10 @@ public class DeviceNotificationService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         collapsed.setTextViewText(R.id.notification_summary, connectedCount == 0
                 ? "Despliega para ver las salidas de audio"
-                : connectedCount + " equipos Bluetooth · despliega para controlar");
+                : connectedCount + " dispositivos Bluetooth · despliega para controlar");
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle("Juntos activo")
-                .setContentText(connectedCount == 0 ? "Juntos activo · toca para ver las salidas" : connectedCount + " equipos Bluetooth · toca para ver las salidas")
+                .setContentText(connectedCount == 0 ? "Juntos activo · toca para ver las salidas" : connectedCount + " dispositivos Bluetooth · toca para ver las salidas")
                 .setStyle(new Notification.DecoratedCustomViewStyle())
                 .setCustomContentView(collapsed).setCustomBigContentView(expanded)
                 .setContentIntent(activityIntent(0, null, null)).setOngoing(true).setOnlyAlertOnce(true)

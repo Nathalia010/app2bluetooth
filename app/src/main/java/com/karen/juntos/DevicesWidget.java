@@ -36,15 +36,15 @@ public class DevicesWidget extends AppWidgetProvider {
     static void publish(Context c, List<AudioOutputs.Entry> entries) {
         SharedPreferences p = data(c);
         String signature = "";
-        for (AudioOutputs.Entry e : entries) signature += e.id + ":" + e.connected + ":" + e.name + ":" + e.icon + ";";
+        for (AudioOutputs.Entry e : entries) signature += e.deviceId + ":" + e.connected + ":" + e.name + ":" + e.icon + ";";
         long now = System.currentTimeMillis();
         if (signature.equals(p.getString("signature", "")) && now - p.getLong("updated", 0) < 60000) return;
         SharedPreferences.Editor edit = p.edit().putString("signature", signature).putLong("updated", now);
         for (int i = 0; i < 2; i++) {
             AudioOutputs.Entry e = entries.get(i);
             String oldId = p.getString("id" + i, "");
-            if (!e.connected || !oldId.equals(e.id)) edit.remove("battery:" + oldId).remove("battery:" + oldId + ":time");
-            edit.putString("id" + i, e.id).putString("name" + i, e.connected ? e.name : "Conectar dispositivo")
+            if (!e.connected || !oldId.equals(e.deviceId)) edit.remove("battery:" + oldId).remove("battery:" + oldId + ":time");
+            edit.putString("id" + i, e.deviceId).putString("name" + i, e.connected ? e.name : "Conectar dispositivo")
                     .putBoolean("connected" + i, e.connected).putInt("icon" + i, e.icon);
         }
         edit.apply(); updateAll(c);

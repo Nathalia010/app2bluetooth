@@ -12,11 +12,11 @@ android {
     namespace 'com.karen.juntos'
     compileSdk 36
     defaultConfig {
-        applicationId 'com.karen.juntos'
+        applicationId 'com.juntosbluetooth.app'
         minSdk 26
         targetSdk 36
-        versionCode 29
-        versionName '0.7.2'
+        versionCode 38
+        versionName '0.7.11'
     }
     signingConfigs {
         if (playConfigured) {
@@ -37,6 +37,9 @@ android {
     buildTypes {
         release {
             debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
             if (playConfigured) signingConfig signingConfigs.release
         }
     }
@@ -87,9 +90,21 @@ tasks.register('verifyPlayBundle') {
     group = 'verification'
     dependsOn 'bundleRelease'
     doLast {
+        def bundleFile = layout.buildDirectory.file('outputs/bundle/release/app-release.aab').get().asFile
         com.android.tools.build.bundletool.commands.ValidateBundleCommand.builder()
-                .setBundlePath(layout.buildDirectory.file('outputs/bundle/release/app-release.aab').get().asFile.toPath())
+                .setBundlePath(bundleFile.toPath())
                 .build().execute()
-        logger.lifecycle('Android App Bundle validado con bundletool.')
+        new java.util.zip.ZipFile(bundleFile).withCloseable { zip ->
+            def packageName = com.android.tools.build.bundletool.model.AppBundle.buildFromZip(zip).getPackageName()
+            if (packageName != android.defaultConfig.applicationId) {
+                throw new GradleException("Paquete inesperado en el AAB: ${packageName}")
+            }
+            def mapping = zip.getEntry('BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map')
+            if (mapping == null || mapping.size <= 0) {
+                throw new GradleException('Falta el mapa de desofuscación de R8 dentro del AAB.')
+            }
+            logger.lifecycle("Android App Bundle validado con bundletool. Paquete: ${packageName}")
+            logger.lifecycle('Archivo de desofuscación de R8 incluido en el AAB.')
+        }
     }
 }

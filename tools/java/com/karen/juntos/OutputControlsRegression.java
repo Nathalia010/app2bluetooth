@@ -37,6 +37,38 @@ public final class OutputControlsRegression {
         return new Entry(id, "Same display name", "", selected, known, 0, 60, 100, editable, true, connected);
     }
 
+    private static void bluetoothRows() {
+        String model = "JBL Endurance Run 3 Wireless";
+        String alias = model + " de Carlos";
+        Entry jbl = new Entry("bt:first", alias, "Conectado", false, false, 0);
+        Entry androidRoute = new Entry("route:music", alias, "Ruta indicada", true, true, 0, 60, 100, true, false);
+        Entry unrelated = new Entry("route:other", "Another name", "Ruta indicada", true, true, 0);
+        Map<String, String> factoryNames = new HashMap<>();
+        factoryNames.put(jbl.deviceId, model);
+
+        List<Entry> merged = AudioOutputs.mergeConnectedRoutes(List.of(jbl), factoryNames, List.of(androidRoute, unrelated));
+        check(merged.size() == 1, "A renamed headset and its route must occupy one row");
+        check(merged.get(0).id.equals(androidRoute.id) && merged.get(0).deviceId.equals(jbl.deviceId)
+                && merged.get(0).volumeEditable, "The alias keeps the device identity and the actual route controls");
+        List<Entry> unmatched = AudioOutputs.mergeConnectedRoutes(List.of(jbl), factoryNames, List.of(unrelated));
+        check(unmatched.equals(List.of(jbl)), "An unrecognized route cannot create a row or take over a headset");
+
+        SharedPreferences oldPositions = preferences();
+        oldPositions.edit().putString("route0", androidRoute.id).putString("route1", jbl.id).apply();
+        OutputPanel panel = new OutputPanel(oldPositions);
+        List<Entry> rows = panel.select(merged);
+        check(rows.get(0).deviceId.equals(jbl.deviceId) && !rows.get(1).connected,
+                "Existing duplicate preferences must migrate to one connected row");
+        check(panel.select(unmatched).get(0).deviceId.equals(jbl.deviceId),
+                "The device stays in the same slot even if its route disappears");
+
+        Entry second = new Entry("bt:second", model, "Conectado", false, false, 0);
+        factoryNames.put(second.deviceId, model);
+        Entry ambiguousRoute = new Entry("route:ambiguous", model, "Ruta indicada", true, true, 0);
+        List<Entry> two = AudioOutputs.mergeConnectedRoutes(List.of(jbl, second), factoryNames, List.of(ambiguousRoute));
+        check(two.equals(List.of(jbl, second)), "Two Bluetooth addresses with the same factory name must stay separate and receive no ambiguous controls");
+    }
+
     public static void main(String[] args) {
         SharedPreferences saved = preferences();
         OutputVolumeMemory screen = new OutputVolumeMemory(saved);
@@ -72,7 +104,6 @@ public final class OutputControlsRegression {
         check(empty.size() == 2, "Only two positions exist");
         for (Entry slot : empty) {
             check(!slot.connected && !slot.canToggle, "Empty slots must be disabled");
-            check(AudioOutputs.volumeText(slot).equals("0%"), "Empty slots must display zero");
         }
         Entry a = entry("a", true, true, true, true);
         Entry b = entry("b", false, true, false, true);
@@ -91,9 +122,9 @@ public final class OutputControlsRegression {
         Entry e = entry("e", true, true, true, true);
         List<Entry> active = panel.select(Arrays.asList(a, c, e));
         check(active.stream().anyMatch(slot -> slot.id.equals("e")), "A newly selected route must not stay hidden behind inactive routes");
-        check(AudioOutputs.displayedVolume(b) == 0 && AudioOutputs.volumeText(b).equals("0%"), "A known unselected output displays zero");
-        check(AudioOutputs.volumeText(c).equals("—"), "An unconfirmed output must not claim to be muted");
-        check(AudioOutputs.volumeText(entry("group", true, true, false, true)).equals("—"), "Do not expose a group volume as an individual volume");
+        AudioOutputs.MediaVolume common = new AudioOutputs.MediaVolume(8, 1, 16, true);
+        check(common.percent() == 50 && common.clamp(9) == 9, "Shared volume uses the actual media scale");
+        check(common.clamp(0) == 1 && common.clamp(30) == 16, "Shared changes respect the phone's supported range");
         SharedPreferences migrated = preferences();
         migrated.edit().putString("route2", "legacy").putString("name2", "Old device").putInt("icon2", 1).apply();
         OutputPanel twoPanel = new OutputPanel(migrated);
@@ -103,6 +134,7 @@ public final class OutputControlsRegression {
         check(migrated.getString("route2", "removed").equals("removed") && migrated.getString("name2", "removed").equals("removed") && migrated.getInt("icon2", -1) == -1, "Legacy third position must be deleted");
         check(twoPanel.select(Arrays.asList(a, b, c)).size() == 2, "Only two slots may be exposed");
         check(twoPanel.select(Collections.emptyList()).stream().noneMatch(slot -> slot.connected), "Both slots clear on disconnect");
-        System.out.println("PASS: volume memory, stable positions, disconnection, two-slot migration and unknown states");
+        bluetoothRows();
+        System.out.println("PASS: shared volume range, volume memory, stable positions, disconnection, two-slot migration and Bluetooth route deduplication");
     }
 }

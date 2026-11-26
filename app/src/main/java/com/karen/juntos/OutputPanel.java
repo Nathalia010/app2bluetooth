@@ -16,12 +16,18 @@ final class OutputPanel {
         for (int i = 0; i < count; i++) {
             String id = panelPreferences.getString("route" + i, "empty:" + i);
             Entry found = null;
-            for (Entry entry : current) if (entry.connected && entry.id.equals(id)) { found = entry; break; }
+            for (Entry entry : current) {
+                // Accept the previous route-based preference once, then save the Bluetooth ID.
+                if (entry.connected && (entry.deviceId.equals(id) || entry.id.equals(id)) && !panel.contains(entry)) {
+                    found = entry;
+                    break;
+                }
+            }
             panel.add(found);
         }
         for (Entry entry : current) {
             boolean alreadyShown = false;
-            for (Entry shown : panel) if (shown != null && shown.id.equals(entry.id)) alreadyShown = true;
+            for (Entry shown : panel) if (shown != null && shown.deviceId.equals(entry.deviceId)) alreadyShown = true;
             if (alreadyShown || !entry.connected) continue;
             int position = -1;
             for (int i = 0; i < count; i++) if (panel.get(i) == null || !panel.get(i).connected) { position = i; break; }
@@ -33,7 +39,7 @@ final class OutputPanel {
         for (int i = 0; i < count; i++) {
             Entry entry = panel.get(i);
             if (entry != null) {
-                edit.putString("route" + i, entry.id).putString("name" + i, entry.name).putInt("icon" + i, entry.icon);
+                edit.putString("route" + i, entry.deviceId).putString("name" + i, entry.name).putInt("icon" + i, entry.icon);
             } else {
                 edit.remove("route" + i).remove("name" + i).remove("icon" + i);
                 panel.set(i, new Entry("empty:" + i,

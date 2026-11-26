@@ -6,10 +6,10 @@ Manuel Martinez y Karen Martinez.
 Soporte y privacidad: knathaliabiscunda@gmail.com.
 
 Datos que utiliza la aplicación
-Juntos consulta nombres e identificadores de equipos Bluetooth, estado de conexión, rutas de audio, volumen y batería cuando Android permite acceder a esos datos. Guarda preferencias de tema, dispositivos, niveles de volumen y apariencia de los widgets en el almacenamiento privado del teléfono.
+Juntos consulta nombres e identificadores de dispositivos Bluetooth, estado de conexión, rutas de audio, volumen y batería cuando Android permite acceder a esos datos. Guarda preferencias de tema, dispositivos, niveles de volumen y apariencia de los widgets en el almacenamiento privado del teléfono.
 
 Uso y almacenamiento
-Esta información se utiliza localmente para mostrar hasta dos equipos, sus controles disponibles y los widgets. Esta versión no tiene servidor, cuentas, analítica, SDK de publicidad ni envío automático de datos a los desarrolladores o terceros. No solicita acceso a cámara, contactos ni micrófono. El sonido de prueba es un archivo incluido en la aplicación.
+Esta información se utiliza localmente para mostrar hasta dos dispositivos, sus controles disponibles y los widgets. Esta versión no tiene servidor, cuentas, analítica, SDK de publicidad ni envío automático de datos a los desarrolladores o terceros. No solicita acceso a cámara, contactos ni micrófono. El sonido de prueba es un archivo incluido en la aplicación.
 
 Permisos
 Los permisos Bluetooth permiten consultar y controlar las funciones compatibles. En versiones antiguas de Android puede solicitarse ubicación para funciones Bluetooth; Juntos no calcula ni registra tu ubicación. Las notificaciones son opcionales. Al activar los controles persistentes, un servicio visible mantiene las funciones compatibles en la notificación; puedes detenerlo con «Ocultar aviso».

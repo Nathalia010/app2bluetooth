@@ -54,7 +54,7 @@ public class WidgetSettingsActivity extends Activity {
             button.setOnClickListener(v -> { color = choice; preview(); });
         }
         root.addView(colorOptions);
-        root.addView(text("Solo se muestran los dos equipos y sus arcos de batería. Sin lectura disponible, el arco queda gris. Toca un equipo para abrir Juntos o conectar uno nuevo. Toca el borde del fondo para volver a estos ajustes.\n\nPara quitar el widget, mantenlo pulsado en la pantalla de inicio y elige Eliminar. Los menús al mantener pulsado dependen del escritorio.", 14));
+        root.addView(text("Solo se muestran los dos dispositivos y sus arcos de batería. Sin lectura disponible, el arco queda gris. Toca un dispositivo para abrir Juntos o conectar uno nuevo. Toca el borde del fondo para volver a estos ajustes.\n\nPara quitar el widget, mantenlo pulsado en la pantalla de inicio y elige Eliminar. Los menús al mantener pulsado dependen del escritorio.", 14));
         Button save = new Button(this); save.setText("Guardar widget"); root.addView(save);
         save.setOnClickListener(v -> {
             DevicesWidget.style(this, widgetId).edit().putInt("color", color).putInt("opacity", opacity).apply();
